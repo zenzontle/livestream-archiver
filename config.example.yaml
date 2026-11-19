@@ -1,0 +1,44 @@
+# Copy to config/config.yaml. Paths are inside the container.
+
+# How often each channel is checked for a livestream (seconds, at least 30).
+pollIntervalSeconds: 120
+# Don't start a recording with less free space than this.
+minFreeDiskGB: 20
+# Recordings and state live here.
+dataDir: /data
+# OAuth client downloaded from Google Cloud Console (type "Desktop app").
+clientSecretFile: /config/client_secret.json
+# Netscape-format cookies, for when YouTube asks to "confirm you're not a bot" or for
+# members-only streams. Remove the line if you don't need it.
+# cookiesFile: /config/cookies.txt
+# yt-dlp format selection; the default takes the best video and audio.
+# format: 'bv*+ba/b'
+# Extra yt-dlp arguments, e.g. a proxy.
+# ytdlpExtraArgs: ['--proxy', 'socks5://proxy:1080']
+
+destinations:
+  my-youtube:
+    type: youtube
+    # Written by: docker compose run --rm -p 8085:8085 archiver auth my-youtube
+    tokenFile: /data/secrets/my-youtube.json
+
+channels:
+  - name: My Channel
+    url: https://www.youtube.com/@my-handle
+    upload:
+      - destination: my-youtube
+        privacy: unlisted # private | unlisted | public
+        # Placeholders: {title} {channel} {date} {url} {videoId} {description}
+        titleTemplate: '{title} ({date})'
+        descriptionTemplate: |
+          Livestream from {date}.
+
+          {description}
+        tags: [livestream]
+        categoryId: '22' # People & Blogs
+    deleteAfterUpload: false
+
+  # Record only: keep the files locally, upload nothing.
+  - name: Someone Else
+    url: https://www.youtube.com/channel/UCxxxxxxxxxxxxxxxxxxxxxx
+    enabled: true

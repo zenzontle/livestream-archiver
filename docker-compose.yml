@@ -1,0 +1,13 @@
+services:
+  archiver:
+    build: .
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      # Set to "false" to keep the yt-dlp version baked into the image.
+      YTDLP_AUTO_UPDATE: 'true'
+    volumes:
+      - ./config:/config
+      - ./data:/data
+    # yt-dlp needs time to finalize files after SIGINT.
+    stop_grace_period: 2m

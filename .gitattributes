@@ -1,0 +1,8 @@
+# Match Prettier's CRLF setting on every platform; keep binary files unchanged.
+* text=auto eol=crlf
+
+# pnpm writes its lockfile with LF, and Prettier skips it.
+pnpm-lock.yaml text eol=lf
+
+# Shell scripts run inside Linux containers.
+*.sh text eol=lf

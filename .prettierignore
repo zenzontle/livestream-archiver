@@ -1,0 +1,6 @@
+node_modules
+dist
+data
+config
+pnpm-lock.yaml
+test/fixtures

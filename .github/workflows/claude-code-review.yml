@@ -1,0 +1,22 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+
+# A new push makes the review of the previous commit obsolete.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  claude:
+    name: Claude
+    uses: zenzontle/workflows/.github/workflows/claude-review.yml@d20960c4116a2bea0412b2d717ed3034a4ed5c99 # main
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
