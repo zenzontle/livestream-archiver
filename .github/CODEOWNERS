@@ -1,0 +1,28 @@
+# Code owners are requested for review automatically on pull requests.
+# Only security-sensitive paths are listed; everything else has no owner.
+# Later rules take precedence over earlier ones.
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# CI workflows and this file
+/.github/ @zenzontle
+
+# Agent instructions, hooks and permission settings
+/.claude/ @zenzontle
+/REVIEW.md @zenzontle
+
+# Container image and runtime entrypoint
+/Dockerfile @zenzontle
+/docker-entrypoint.sh @zenzontle
+/docker-compose.yml @zenzontle
+/.dockerignore @zenzontle
+
+# Dependencies
+/package.json @zenzontle
+/pnpm-lock.yaml @zenzontle
+/pnpm-workspace.yaml @zenzontle
+
+# OAuth credentials and publishing to YouTube
+/src/auth/ @zenzontle
+/src/uploaders/ @zenzontle
+
+/LICENSE @zenzontle
