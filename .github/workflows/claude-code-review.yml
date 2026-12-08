@@ -12,7 +12,7 @@ concurrency:
 jobs:
   claude:
     name: Claude
-    uses: zenzontle/workflows/.github/workflows/claude-review.yml@1303ca37fca33705296809e290a4699d0fac3435 # main
+    uses: zenzontle/workflows/.github/workflows/claude-review.yml@b5b5a6ae7dbb945ac672bf7ef658f370b9a4f958 # main
     permissions:
       contents: read
       pull-requests: read
