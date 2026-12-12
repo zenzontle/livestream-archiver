@@ -1,6 +1,8 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { RunResult } from '../src/process.js';
-import type { LiveInfo, RecordOptions } from '../src/ytdlp.js';
+import type { LiveInfo, RecordOptions } from '../src/streamlink.js';
 
 /** Polls until the condition holds, failing after the timeout. */
 export async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -11,14 +13,15 @@ export async function waitFor(condition: () => boolean, timeoutMs = 3000): Promi
   }
 }
 
-/** A yt-dlp stand-in: probes answer from a queue, recordings finish immediately. */
-export class FakeYtDlp {
+/** A streamlink stand-in: probes answer from a queue, recordings finish immediately. */
+export class FakeStreamlink {
   readonly recorded: RecordOptions[] = [];
   readonly probed: string[] = [];
 
   constructor(
     public probeAnswers: (LiveInfo | Error)[] = [],
     private fallback: LiveInfo = { status: 'not_live' },
+    private writesOutput = true,
   ) {}
 
   async probe(url: string): Promise<LiveInfo> {
@@ -30,6 +33,9 @@ export class FakeYtDlp {
 
   async record(options: RecordOptions): Promise<RunResult> {
     this.recorded.push(options);
+    if (this.writesOutput) {
+      await writeFile(join(options.outputDir, `part${options.part}.ts`), 'video');
+    }
     return { code: 0, signal: null, stdout: '', stderr: '' };
   }
 }

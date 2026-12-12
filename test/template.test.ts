@@ -10,7 +10,7 @@ describe('render', () => {
 });
 
 describe('formatUploadDate', () => {
-  it('converts yt-dlp dates', () => {
+  it('converts YYYYMMDD dates', () => {
     expect(formatUploadDate('20261119')).toBe('2026-11-19');
     expect(formatUploadDate('bad')).toBeUndefined();
     expect(formatUploadDate(undefined)).toBeUndefined();

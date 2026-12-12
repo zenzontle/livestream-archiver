@@ -13,17 +13,17 @@ FROM node:22-bookworm-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates tini \
   && rm -rf /var/lib/apt/lists/*
-# yt-dlp lives in a venv owned by the app user so it can update itself at runtime.
-RUN python3 -m venv /opt/yt-dlp \
-  && /opt/yt-dlp/bin/pip install --no-cache-dir --disable-pip-version-check "yt-dlp[default]" \
-  && chown -R node:node /opt/yt-dlp \
+# streamlink lives in a venv owned by the app user so it can update itself at runtime.
+RUN python3 -m venv /opt/streamlink \
+  && /opt/streamlink/bin/pip install --no-cache-dir --disable-pip-version-check streamlink \
+  && chown -R node:node /opt/streamlink \
   && mkdir -p /config /data && chown node:node /config /data
-ENV PATH="/opt/yt-dlp/bin:$PATH" \
+ENV PATH="/opt/streamlink/bin:$PATH" \
   NODE_ENV=production \
   CONFIG_PATH=/config/config.yaml \
   AUTH_LISTEN_HOST=0.0.0.0 \
-  YTDLP_AUTO_UPDATE=true \
-  YTDLP_UPDATE_COMMAND='/opt/yt-dlp/bin/pip install --quiet --no-cache-dir --disable-pip-version-check -U "yt-dlp[default]"'
+  STREAMLINK_AUTO_UPDATE=true \
+  STREAMLINK_UPDATE_COMMAND='/opt/streamlink/bin/pip install --quiet --no-cache-dir --disable-pip-version-check -U streamlink'
 WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules

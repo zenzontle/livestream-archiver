@@ -10,9 +10,9 @@ export interface RunResult {
 export interface RunOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
-  /** Called with each complete stderr line, for progress logging. */
-  onStderrLine?: (line: string) => void;
-  /** Signal sent on abort or timeout. SIGINT lets yt-dlp and ffmpeg finalize their output. */
+  /** Called with each complete line of stdout or stderr, for progress logging. */
+  onLine?: (line: string) => void;
+  /** Signal sent on abort or timeout. SIGINT lets streamlink and ffmpeg finalize their output. */
   killSignal?: NodeJS.Signals;
   /** Grace period after killSignal before SIGKILL. */
   killGraceMs?: number;
@@ -20,13 +20,30 @@ export interface RunOptions {
 
 const maxCapture = 4 * 1024 * 1024;
 
+/** Calls back with each complete, non-blank line of a chunked stream. */
+function lineSplitter(onLine: ((line: string) => void) | undefined) {
+  let pending = '';
+  return {
+    push(chunk: string) {
+      if (!onLine) return;
+      const lines = (pending + chunk).split(/\r?\n|\r/);
+      pending = lines.pop() ?? '';
+      for (const line of lines) if (line.trim()) onLine(line);
+    },
+    flush() {
+      if (pending.trim()) onLine?.(pending);
+    },
+  };
+}
+
 /** Runs a command without a shell and collects its output (capped at 4 MiB per stream). */
 export function run(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
-    let pendingLine = '';
+    const stdoutLines = lineSplitter(options.onLine);
+    const stderrLines = lineSplitter(options.onLine);
     let killTimer: NodeJS.Timeout | undefined;
 
     const stop = () => {
@@ -41,13 +58,11 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
 
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
       if (stdout.length < maxCapture) stdout += chunk;
+      stdoutLines.push(chunk);
     });
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       if (stderr.length < maxCapture) stderr += chunk;
-      if (!options.onStderrLine) return;
-      const lines = (pendingLine + chunk).split(/\r?\n|\r/);
-      pendingLine = lines.pop() ?? '';
-      for (const line of lines) if (line.trim()) options.onStderrLine(line);
+      stderrLines.push(chunk);
     });
 
     const cleanup = () => {
@@ -61,7 +76,8 @@ export function run(command: string, args: string[], options: RunOptions = {}): 
     });
     child.on('close', (code, signal) => {
       cleanup();
-      if (pendingLine.trim()) options.onStderrLine?.(pendingLine);
+      stdoutLines.flush();
+      stderrLines.flush();
       resolve({ code, signal, stdout, stderr });
     });
   });

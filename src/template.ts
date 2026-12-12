@@ -5,7 +5,7 @@ export function render(template: string, vars: TemplateVars): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => vars[name] ?? match);
 }
 
-/** YYYYMMDD (yt-dlp's upload_date) → YYYY-MM-DD. */
+/** YYYYMMDD → YYYY-MM-DD. */
 export function formatUploadDate(value: string | undefined): string | undefined {
   const match = value ? /^(\d{4})(\d{2})(\d{2})$/.exec(value) : null;
   return match ? `${match[1]}-${match[2]}-${match[3]}` : undefined;

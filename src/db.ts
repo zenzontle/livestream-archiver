@@ -2,7 +2,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 
 /**
  * recording → recorded → ready → done
- * - recording: yt-dlp is (or should be) capturing the stream
+ * - recording: streamlink is (or should be) capturing the stream
  * - recorded:  the stream ended; the file still needs post-processing
  * - ready:     the final file exists; uploads are queued
  * - done:      every upload finished (or none were configured)

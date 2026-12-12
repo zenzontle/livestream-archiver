@@ -10,7 +10,7 @@ Flag a change only when it can cause one of these:
 - **Lost or duplicated uploads.** Uploads that restart from zero when they could resume, that upload the same video twice, or that are marked done without a remote video ID.
 - **Data deletion.** Local files removed before every upload for the stream has succeeded, or outside the stream's own folder.
 - **Stuck work.** States the pipeline never leaves, retry loops without a bound or backoff, or quota errors retried before the quota resets.
-- **Subprocess handling.** yt-dlp or ffmpeg processes left running, killed without SIGINT (which yt-dlp needs to finalize files), or run through a shell with untrusted input such as titles or URLs.
+- **Subprocess handling.** streamlink or ffmpeg processes left running, killed without SIGINT (which lets streamlink write out buffered video), or run through a shell with untrusted input such as titles or URLs.
 - **Secrets.** OAuth tokens, client secrets, or cookies written to logs, error messages, or files with broad permissions.
 - **API misuse.** Requests that break YouTube's resumable upload protocol or metadata limits (title ≤ 100 characters, description ≤ 5000 bytes, no `<` or `>`).
 - **Missing tests** for a behavior change in `src/`.

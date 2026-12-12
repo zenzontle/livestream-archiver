@@ -1,6 +1,7 @@
 # Copy to config/config.yaml. Paths are inside the container.
 
-# How often each channel is checked for a livestream (seconds, at least 30).
+# How often each channel is checked for a livestream (seconds, at least 30). Recording starts at
+# most about 30 seconds before detection, so a longer interval can miss more of the beginning.
 pollIntervalSeconds: 120
 # Don't start a recording with less free space than this.
 minFreeDiskGB: 20
@@ -8,13 +9,13 @@ minFreeDiskGB: 20
 dataDir: /data
 # OAuth client downloaded from Google Cloud Console (type "Desktop app").
 clientSecretFile: /config/client_secret.json
-# Netscape-format cookies, for when YouTube asks to "confirm you're not a bot" or for
-# members-only streams. Remove the line if you don't need it.
+# Netscape-format cookies, for when YouTube asks to "confirm you're not a bot".
+# Remove the line if you don't need it.
 # cookiesFile: /config/cookies.txt
-# yt-dlp format selection; the default takes the best video and audio.
-# format: 'bv*+ba/b'
-# Extra yt-dlp arguments, e.g. a proxy.
-# ytdlpExtraArgs: ['--proxy', 'socks5://proxy:1080']
+# streamlink quality; separate fallbacks with commas, e.g. '720p60,720p,best'.
+# quality: best
+# Extra streamlink arguments, e.g. a proxy.
+# streamlinkExtraArgs: ['--http-proxy', 'socks5h://proxy:1080']
 
 destinations:
   my-youtube:
@@ -28,12 +29,11 @@ channels:
     upload:
       - destination: my-youtube
         privacy: unlisted # private | unlisted | public
-        # Placeholders: {title} {channel} {date} {url} {videoId} {description}
+        # Placeholders: {title} {channel} {date} {url} {videoId}
         titleTemplate: '{title} ({date})'
         descriptionTemplate: |
           Livestream from {date}.
-
-          {description}
+          {url}
         tags: [livestream]
         categoryId: '22' # People & Blogs
     deleteAfterUpload: false

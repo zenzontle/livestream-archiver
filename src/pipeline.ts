@@ -5,17 +5,27 @@ import { slugify, type ChannelConfig, type Config, type UploadTarget } from './c
 import type { StreamRow, Store, UploadRow } from './db.js';
 import type { Logger } from './logger.js';
 import { monitorChannel } from './monitor.js';
-import { finalizeRecording, type FinalRecording, type RecordingMetadata } from './postprocess.js';
+import { finalizeRecording, type FinalRecording } from './postprocess.js';
 import type { Recorder } from './recorder.js';
+import { watchUrl, type LiveInfo, type Streamlink } from './streamlink.js';
 import { formatUploadDate, render, youtubeDescription, youtubeTitle } from './template.js';
 import { UploadError, type Uploader } from './uploaders/types.js';
-import type { LiveInfo, YtDlp } from './ytdlp.js';
-import { watchUrl } from './ytdlp.js';
+
+/** Stored as JSON with each stream. */
+interface RecordingMetadata {
+  title?: string;
+  channel?: string;
+  webpageUrl?: string;
+  /** Only set on recordings made before the switch from yt-dlp to streamlink. */
+  description?: string;
+  /** YYYYMMDD; only set on recordings made before the switch, like `description`. */
+  uploadDate?: string;
+}
 
 export interface PipelineDeps {
   config: Config;
   store: Store;
-  ytdlp: Pick<YtDlp, 'probe'>;
+  streamlink: Pick<Streamlink, 'probe'>;
   /** Built by the pipeline's owner with `pipeline.onRecorded` as its callback. */
   recorder: Recorder;
   uploaders: Map<string, Uploader>;
@@ -75,7 +85,7 @@ export class Pipeline {
         monitorChannel(
           channel,
           {
-            probe: (url, signal) => this.deps.ytdlp.probe(url, { signal }),
+            probe: (url, signal) => this.deps.streamlink.probe(url, { signal }),
             onLive: (live, info) => this.onLive(live, info),
             intervalMs,
             log: this.log,
@@ -139,6 +149,12 @@ export class Pipeline {
       url: info.webpageUrl ?? watchUrl(info.videoId),
       outputDir: join(recordings, slugify(channel.name), `${date}_${info.videoId}`),
     });
+    const metadata: RecordingMetadata = {
+      ...(info.title ? { title: info.title } : {}),
+      ...(info.channel ? { channel: info.channel } : {}),
+      ...(info.webpageUrl ? { webpageUrl: info.webpageUrl } : {}),
+    };
+    this.deps.store.updateStream(info.videoId, { metadata: JSON.stringify(metadata) });
     this.log.info('Livestream detected', {
       channel: channel.name,
       videoId: info.videoId,
@@ -176,8 +192,6 @@ export class Pipeline {
       status: targets.length ? 'ready' : 'done',
       filePath: result.filePath,
       thumbnailPath: result.thumbnailPath ?? null,
-      metadata: JSON.stringify(result.metadata),
-      title: result.metadata.title ?? stream.title,
       error: null,
     });
     this.log.info('Recording ready', { videoId, file: result.filePath, uploads: targets.length });
