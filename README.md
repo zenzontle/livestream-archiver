@@ -1,12 +1,12 @@
 # livestream-archiver
 
-Watches YouTube channels, records each livestream from its first second with [yt-dlp](https://github.com/yt-dlp/yt-dlp), and uploads the finished recording to YouTube. Which channels to watch, and whether and where to upload each one, is set per channel.
+Watches YouTube channels, records each livestream with [streamlink](https://github.com/streamlink/streamlink), and uploads the finished recording to YouTube. Which channels to watch, and whether and where to upload each one, is set per channel.
 
 ## How it works
 
-1. **Detect.** Every `pollIntervalSeconds` (jittered), each channel's `/live` page is probed with `yt-dlp --dump-single-json`. Scheduled streams are checked again close to their start time. Failed checks back off exponentially, up to 30 minutes. Detection doesn't use the YouTube Data API, so it costs no quota.
-2. **Record.** A live stream is recorded with `yt-dlp --live-from-start` into `data/recordings/<channel>/<date>_<videoId>/`. If yt-dlp exits while the stream is still live, it is restarted, up to 20 times. Each restart re-downloads from the stream's start, and the largest part is kept.
-3. **Finish.** When the stream ends, separate video and audio files are merged if needed, and the recording is remuxed to MP4 without re-encoding.
+1. **Detect.** Every `pollIntervalSeconds` (jittered), each channel's `/live` page is probed with `streamlink`. Scheduled streams are checked again close to their start time. Failed checks back off exponentially, up to 30 minutes. Detection doesn't use the YouTube Data API, so it costs no quota.
+2. **Record.** A live stream is recorded with `streamlink --hls-live-restart` into `data/recordings/<channel>/<date>_<videoId>/`. If streamlink exits while the stream is still live, it is restarted as a new part. It gives up after 20 restarts in a row that each recorded less than a minute.
+3. **Finish.** When the stream ends, the parts are joined in order and remuxed to MP4 without re-encoding.
 4. **Upload.** Recordings go up with YouTube's resumable upload protocol, in 32 MiB chunks.
    - The upload session is saved, so a restart continues where it stopped.
    - When the daily API quota runs out, uploads wait for the quota to reset at midnight Pacific time.
@@ -66,15 +66,17 @@ docker compose run --rm archiver run --max-record-seconds 120
 
 ## Operating notes
 
-- **"Confirm you're not a bot".** YouTube often shows this to datacenter IPs. Export cookies from a logged-in browser (Netscape format) to `config/cookies.txt` and set `cookiesFile`. Cookies also let you record members-only streams you have access to.
-- **yt-dlp updates.** YouTube changes regularly break old yt-dlp versions, so with `YTDLP_AUTO_UPDATE=true` (the default) the container updates yt-dlp from PyPI on start and daily while idle. Set it to `false` to stay on the version in the image.
+- **Start of the stream.** streamlink can only go back about 30 seconds, so a recording begins at most that long before the stream was detected. With the default `pollIntervalSeconds: 120`, up to about 2 minutes can be missing. Lower it (30 at least) to miss less, at the cost of more requests to YouTube.
+- **Joins between parts.** A restart can repeat up to about 30 seconds of video, or leave a gap if it took longer than that.
+- **"Confirm you're not a bot".** YouTube often shows this to datacenter IPs. Export cookies from a logged-in browser (Netscape format) to `config/cookies.txt` and set `cookiesFile`.
+- **streamlink updates.** YouTube changes regularly break old streamlink versions, so with `STREAMLINK_AUTO_UPDATE=true` (the default) the container updates streamlink from PyPI on start and daily while idle. Set it to `false` to stay on the version in the image.
 - **Disk space.** A recording doesn't start with less than `minFreeDiskGB` free. Use `deleteAfterUpload: true` to remove local files once every upload for a stream succeeds.
 - **Rights.** Only re-upload streams you own or have permission to re-publish. Channels without `upload` entries are recorded locally only.
-- **Logs** are JSON lines on stderr. Set `LOG_LEVEL=debug` to see yt-dlp output.
+- **Logs** are JSON lines on stderr. Set `LOG_LEVEL=debug` to see streamlink output.
 
 ## Development
 
-Requires Node.js 22 and pnpm (via Corepack). yt-dlp and ffmpeg are needed only to run the app outside Docker.
+Requires Node.js 22 and pnpm (via Corepack). streamlink and ffmpeg are needed only to run the app outside Docker.
 
 ```sh
 pnpm install

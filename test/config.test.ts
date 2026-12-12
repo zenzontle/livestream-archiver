@@ -53,6 +53,11 @@ describe('parseConfig', () => {
     expect(() => parseConfig(raw)).toThrow(/duplicate channel name/);
   });
 
+  it('rejects settings from before the switch to streamlink', () => {
+    const raw = { ...base, ytdlpExtraArgs: ['--proxy', 'socks5://proxy:1080'] };
+    expect(() => parseConfig(raw)).toThrow(/use streamlinkExtraArgs/);
+  });
+
   it('rejects poll intervals under 30 seconds', () => {
     expect(() => parseConfig({ ...base, pollIntervalSeconds: 5 })).toThrow(/pollIntervalSeconds/);
   });

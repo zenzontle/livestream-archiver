@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { liveUrl, type ChannelConfig } from './config.js';
 import type { Logger } from './logger.js';
-import { ProbeError, type LiveInfo } from './ytdlp.js';
+import { ProbeError, type LiveInfo } from './streamlink.js';
 
 const minDelayMs = 30_000;
 const maxBackoffMs = 30 * 60_000;

@@ -8,7 +8,7 @@ import { silentLogger } from '../src/logger.js';
 import { Pipeline } from '../src/pipeline.js';
 import { Recorder } from '../src/recorder.js';
 import { UploadError, type UploadJob, type Uploader } from '../src/uploaders/types.js';
-import { FakeYtDlp, waitFor } from './helpers.js';
+import { FakeStreamlink, waitFor } from './helpers.js';
 
 class FakeUploader implements Uploader {
   readonly jobs: UploadJob[] = [];
@@ -22,7 +22,12 @@ class FakeUploader implements Uploader {
   }
 }
 
-const live = { status: 'is_live' as const, videoId: 'v1', title: 'Big stream' };
+const live = {
+  status: 'is_live' as const,
+  videoId: 'v1',
+  title: 'Big stream',
+  channel: 'Example Official',
+};
 
 function makeConfig(dataDir: string, overrides: Record<string, unknown> = {}): Config {
   return parseConfig({
@@ -32,7 +37,13 @@ function makeConfig(dataDir: string, overrides: Record<string, unknown> = {}): C
       {
         name: 'Example',
         url: 'https://www.youtube.com/@example',
-        upload: [{ destination: 'main', titleTemplate: '{title} [{date}]', privacy: 'unlisted' }],
+        upload: [
+          {
+            destination: 'main',
+            titleTemplate: '{title} - {channel} [{date}]',
+            privacy: 'unlisted',
+          },
+        ],
         ...overrides,
       },
     ],
@@ -54,18 +65,18 @@ function setup(
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'pipeline-'));
   const config = makeConfig(dataDir, options.channel);
-  const store = new Store(':memory:');
-  // After yt-dlp exits, the stream is over.
-  const ytdlp = new FakeYtDlp([], { status: 'was_live' });
+  const store = new Store(':memory:', () => new Date('2026-11-19T10:00:00Z'));
+  // After streamlink exits, the stream is over.
+  const streamlink = new FakeStreamlink([], { status: 'was_live' });
   const uploader = options.uploader ?? new FakeUploader();
-  const recorder = new Recorder(ytdlp, store, silentLogger, (id) => pipeline.onRecorded(id), {
+  const recorder = new Recorder(streamlink, store, silentLogger, (id) => pipeline.onRecorded(id), {
     restartDelayMs: 1,
     probeRetryDelayMs: 1,
   });
   const pipeline = new Pipeline({
     config,
     store,
-    ytdlp,
+    streamlink,
     recorder,
     uploaders: new Map([['main', uploader]]),
     log: silentLogger,
@@ -75,27 +86,26 @@ function setup(
       mkdirSync(dir, { recursive: true });
       return {
         filePath: join(dir, 'recording.mp4'),
-        thumbnailPath: join(dir, 'part1.jpg'),
-        metadata: { title: 'Big stream', uploadDate: '20261119' },
+        thumbnailPath: join(dir, 'thumbnail.jpg'),
       };
     },
   });
   pipelines.push(pipeline);
-  return { config, store, ytdlp, uploader, pipeline, recorder };
+  return { config, store, streamlink, uploader, pipeline, recorder };
 }
 
 describe('Pipeline', () => {
   it('records a live stream, then uploads it with the channel template', async () => {
     const uploader = new FakeUploader();
-    const { store, pipeline, ytdlp, config } = setup({ uploader });
+    const { store, pipeline, streamlink, config } = setup({ uploader });
     await pipeline.start();
     await pipeline.onLive(config.channels[0]!, live);
 
     await waitFor(() => store.getStream('v1')?.status === 'done');
-    expect(ytdlp.recorded).toHaveLength(1);
+    expect(streamlink.recorded).toHaveLength(1);
     expect(uploader.jobs).toHaveLength(1);
     expect(uploader.jobs[0]!.metadata).toEqual({
-      title: 'Big stream [2026-11-19]',
+      title: 'Big stream - Example Official [2026-11-19]',
       description: 'Recorded from https://www.youtube.com/watch?v=v1',
       privacy: 'unlisted',
       tags: [],
@@ -109,12 +119,12 @@ describe('Pipeline', () => {
   });
 
   it('ignores a stream it already knows about', async () => {
-    const { store, pipeline, ytdlp, config } = setup();
+    const { store, pipeline, streamlink, config } = setup();
     await pipeline.start();
     await pipeline.onLive(config.channels[0]!, live);
     await waitFor(() => store.getStream('v1')?.status === 'done');
     await pipeline.onLive(config.channels[0]!, live);
-    expect(ytdlp.recorded).toHaveLength(1);
+    expect(streamlink.recorded).toHaveLength(1);
   });
 
   it('deletes the local files after upload when configured', async () => {
@@ -151,10 +161,10 @@ describe('Pipeline', () => {
   });
 
   it('does not start recording when the disk is nearly full', async () => {
-    const { store, pipeline, ytdlp, config } = setup({ freeBytes: 1024 });
+    const { store, pipeline, streamlink, config } = setup({ freeBytes: 1024 });
     await pipeline.onLive(config.channels[0]!, live);
     expect(store.getStream('v1')).toBeUndefined();
-    expect(ytdlp.recorded).toHaveLength(0);
+    expect(streamlink.recorded).toHaveLength(0);
   });
 
   it('schedules a retry for retryable upload errors, keeping the session', async () => {

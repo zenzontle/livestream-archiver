@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { RunResult } from '../src/process.js';
-import type { LiveInfo, RecordOptions } from '../src/ytdlp.js';
+import type { LiveInfo, RecordOptions } from '../src/streamlink.js';
 
 /** Polls until the condition holds, failing after the timeout. */
 export async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void> {
@@ -11,8 +11,8 @@ export async function waitFor(condition: () => boolean, timeoutMs = 3000): Promi
   }
 }
 
-/** A yt-dlp stand-in: probes answer from a queue, recordings finish immediately. */
-export class FakeYtDlp {
+/** A streamlink stand-in: probes answer from a queue, recordings finish immediately. */
+export class FakeStreamlink {
   readonly recorded: RecordOptions[] = [];
   readonly probed: string[] = [];
 

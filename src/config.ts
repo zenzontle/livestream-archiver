@@ -28,6 +28,9 @@ const youtubeDestinationSchema = z.object({
   tokenFile: z.string().min(1),
 });
 
+const removed = (hint: string) =>
+  z.undefined({ error: `no longer supported since the switch to streamlink; ${hint}` }).optional();
+
 export const configSchema = z
   .object({
     dataDir: z.string().min(1).default('/data'),
@@ -35,13 +38,17 @@ export const configSchema = z
     minFreeDiskGB: z.number().min(0).default(20),
     clientSecretFile: z.string().min(1).default('/config/client_secret.json'),
     cookiesFile: z.string().min(1).optional(),
-    ytdlpPath: z.string().min(1).default('yt-dlp'),
+    streamlinkPath: z.string().min(1).default('streamlink'),
     ffmpegPath: z.string().min(1).default('ffmpeg'),
-    jsRuntime: z.string().min(1).default('node'),
-    format: z.string().min(1).default('bv*+ba/b'),
-    ytdlpExtraArgs: z.array(z.string()).default([]),
+    quality: z.string().min(1).default('best'),
+    streamlinkExtraArgs: z.array(z.string()).default([]),
     destinations: z.record(z.string().min(1), youtubeDestinationSchema).default({}),
     channels: z.array(channelSchema).min(1),
+    // Rejected rather than ignored: silently dropping a proxy, for example, would be worse.
+    ytdlpPath: removed('use streamlinkPath'),
+    ytdlpExtraArgs: removed('use streamlinkExtraArgs, with streamlink options'),
+    format: removed('use quality, e.g. "best" or "720p,best"'),
+    jsRuntime: removed('streamlink needs no JS runtime'),
   })
   .superRefine((config, ctx) => {
     const names = new Set<string>();

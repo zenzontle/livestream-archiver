@@ -1,15 +1,20 @@
 import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { StreamRow, Store } from './db.js';
 import type { Logger } from './logger.js';
-import { ProbeError, watchUrl, type YtDlp } from './ytdlp.js';
+import { thumbnailName } from './postprocess.js';
+import { ProbeError, watchUrl, type Streamlink } from './streamlink.js';
 
 export interface RecorderOptions {
   /** Debug aid: stop each recording after this many seconds and treat it as finished. */
   maxRecordSeconds?: number;
-  /** How many times yt-dlp is restarted for one stream before giving up. */
+  /** How many times in a row streamlink may exit early on one stream before giving up. */
   maxRestarts?: number;
   restartDelayMs?: number;
+  /** A part that ran at least this long resets the restart count and is followed up at once. */
+  healthyPartMs?: number;
+  saveThumbnail?: (videoId: string, path: string) => Promise<void>;
   probeRetryDelayMs?: number;
 }
 
@@ -24,7 +29,7 @@ export class Recorder {
   private readonly active = new Map<string, Active>();
 
   constructor(
-    private readonly ytdlp: Pick<YtDlp, 'record' | 'probe'>,
+    private readonly streamlink: Pick<Streamlink, 'record' | 'probe'>,
     private readonly store: Store,
     private readonly log: Logger,
     /** Called once a stream has ended and its recording is complete. */
@@ -60,7 +65,7 @@ export class Recorder {
     this.active.set(stream.videoId, { controller, done });
   }
 
-  /** Stops every recording (yt-dlp gets SIGINT) and leaves them in "recording" to resume later. */
+  /** Stops every recording (streamlink gets SIGINT) and leaves them in "recording" to resume later. */
   async stopAll(): Promise<void> {
     const recordings = [...this.active.values()];
     for (const recording of recordings) recording.controller.abort();
@@ -85,6 +90,9 @@ export class Recorder {
     }
 
     await mkdir(stream.outputDir, { recursive: true });
+    this.options
+      .saveThumbnail?.(stream.videoId, join(stream.outputDir, thumbnailName))
+      .catch((error: unknown) => log.warn('Could not save the thumbnail', { error }));
     while (!signal.aborted) {
       part++;
       this.store.updateStream(stream.videoId, { parts: part });
@@ -102,21 +110,23 @@ export class Recorder {
         : undefined;
 
       let lastProgressLog = 0;
-      const result = await this.ytdlp
+      const partStarted = Date.now();
+      const result = await this.streamlink
         .record({
           url,
           outputDir: stream.outputDir,
           part,
           signal: partController.signal,
-          onStderrLine: (line) => {
-            if (/^(ERROR|WARNING):/.test(line)) log.warn('yt-dlp', { line });
-            else if (
+          onLine: (line) => {
+            if (/^error:|^\[[^\]]+\]\[(warning|error|critical)\]/.test(line)) {
+              log.warn('streamlink', { line });
+            } else if (
               line.startsWith('[download]') &&
               Date.now() - lastProgressLog > progressLogIntervalMs
             ) {
               lastProgressLog = Date.now();
-              log.info('yt-dlp progress', { line });
-            } else log.debug('yt-dlp', { line });
+              log.info('streamlink progress', { line });
+            } else log.debug('streamlink', { line });
           },
         })
         .finally(() => {
@@ -125,20 +135,25 @@ export class Recorder {
         });
 
       if (signal.aborted) return;
-      log.info('yt-dlp exited', { part, code: result.code, signal: result.signal });
+      log.info('streamlink exited', { part, code: result.code, signal: result.signal });
       if (hitLimit) {
         log.info('Reached maxRecordSeconds; treating the recording as finished');
         break;
       }
       if (!(await this.stillLive(url, signal, log))) break;
       if (signal.aborted) return;
+      // Long streams need restarts now and then, for example when YouTube's playlist URL expires.
+      const healthy = Date.now() - partStarted >= (this.options.healthyPartMs ?? 60_000);
+      if (healthy) restarts = 0;
       if (++restarts > maxRestarts) {
-        log.error('yt-dlp keeps exiting while the stream is live; giving up on new parts', {
+        log.error('streamlink keeps exiting while the stream is live; giving up on new parts', {
           restarts: maxRestarts,
         });
         break;
       }
-      log.warn('Stream is still live; restarting yt-dlp', { restarts });
+      log.warn('Stream is still live; restarting streamlink', { restarts });
+      // Restarting within about 30 seconds leaves no gap, so don't wait after a healthy part.
+      if (healthy) continue;
       try {
         await sleep(this.options.restartDelayMs ?? 10_000, undefined, { signal });
       } catch {
@@ -159,7 +174,7 @@ export class Recorder {
   private async stillLive(url: string, signal: AbortSignal, log: Logger): Promise<boolean> {
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const info = await this.ytdlp.probe(url, { signal });
+        const info = await this.streamlink.probe(url, { signal });
         return info.status === 'is_live' || info.status === 'is_upcoming';
       } catch (error) {
         if (signal.aborted) return true;

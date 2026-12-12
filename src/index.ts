@@ -9,9 +9,9 @@ import { createLogger, type Logger } from './logger.js';
 import { Pipeline } from './pipeline.js';
 import { run } from './process.js';
 import { Recorder } from './recorder.js';
+import { saveThumbnail, Streamlink } from './streamlink.js';
 import type { Uploader } from './uploaders/types.js';
 import { YouTubeUploader } from './uploaders/youtube.js';
-import { YtDlp } from './ytdlp.js';
 
 const usage = `Usage: livestream-archiver <command> [options]
 
@@ -43,19 +43,19 @@ async function buildUploaders(config: Config, log: Logger): Promise<Map<string, 
   return uploaders;
 }
 
-/** Periodically updates yt-dlp (YouTube changes often break old versions) while nothing records. */
-function scheduleYtDlpUpdates(recorder: Recorder, log: Logger): NodeJS.Timeout | undefined {
-  const command = process.env.YTDLP_UPDATE_COMMAND;
-  if (process.env.YTDLP_AUTO_UPDATE !== 'true' || !command) return undefined;
+/** Periodically updates streamlink (YouTube changes often break old versions) while nothing records. */
+function scheduleStreamlinkUpdates(recorder: Recorder, log: Logger): NodeJS.Timeout | undefined {
+  const command = process.env.STREAMLINK_UPDATE_COMMAND;
+  if (process.env.STREAMLINK_AUTO_UPDATE !== 'true' || !command) return undefined;
   const timer = setInterval(() => {
     if (recorder.activeCount > 0) return;
     run('sh', ['-c', command], { timeoutMs: 10 * 60_000 })
       .then((result) =>
         result.code === 0
-          ? log.info('yt-dlp update check finished')
-          : log.warn('yt-dlp update failed', { stderr: result.stderr.slice(-1000) }),
+          ? log.info('streamlink update check finished')
+          : log.warn('streamlink update failed', { stderr: result.stderr.slice(-1000) }),
       )
-      .catch((error: unknown) => log.warn('yt-dlp update failed', { error }));
+      .catch((error: unknown) => log.warn('streamlink update failed', { error }));
   }, updateIntervalMs);
   timer.unref();
   return timer;
@@ -64,18 +64,15 @@ function scheduleYtDlpUpdates(recorder: Recorder, log: Logger): NodeJS.Timeout |
 async function runCommand(config: Config, maxRecordSeconds: number | undefined, log: Logger) {
   mkdirSync(config.dataDir, { recursive: true });
   const store = new Store(join(config.dataDir, 'state.db'));
-  const ytdlp = new YtDlp(config);
+  const streamlink = new Streamlink(config);
   const uploaders = await buildUploaders(config, log);
 
-  const recorder = new Recorder(
-    ytdlp,
-    store,
-    log,
-    (videoId) => pipeline.onRecorded(videoId),
-    maxRecordSeconds ? { maxRecordSeconds } : {},
-  );
-  const pipeline = new Pipeline({ config, store, ytdlp, recorder, uploaders, log });
-  const updates = scheduleYtDlpUpdates(recorder, log);
+  const recorder = new Recorder(streamlink, store, log, (videoId) => pipeline.onRecorded(videoId), {
+    saveThumbnail,
+    ...(maxRecordSeconds ? { maxRecordSeconds } : {}),
+  });
+  const pipeline = new Pipeline({ config, store, streamlink, recorder, uploaders, log });
+  const updates = scheduleStreamlinkUpdates(recorder, log);
 
   let stopping = false;
   const shutdown = (signal: string) => {
@@ -128,18 +125,17 @@ async function main(): Promise<void> {
     case 'check': {
       if (!argument) throw new Error('check needs a channel URL');
       // Only tool settings matter here, so a missing config file falls back to defaults.
-      let settings: ConstructorParameters<typeof YtDlp>[0] = {
-        ytdlpPath: 'yt-dlp',
-        jsRuntime: 'node',
-        format: 'bv*+ba/b',
-        ytdlpExtraArgs: [],
+      let settings: ConstructorParameters<typeof Streamlink>[0] = {
+        streamlinkPath: 'streamlink',
+        quality: 'best',
+        streamlinkExtraArgs: [],
       };
       try {
         settings = loadConfig(configPath);
       } catch {
-        log.debug('No usable config; using default yt-dlp settings');
+        log.debug('No usable config; using default streamlink settings');
       }
-      const info = await new YtDlp(settings).probe(liveUrl(argument));
+      const info = await new Streamlink(settings).probe(liveUrl(argument));
       process.stdout.write(JSON.stringify(info, null, 2) + '\n');
       return;
     }

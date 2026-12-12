@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -13,67 +14,79 @@ function recordingDir(files: Record<string, string | number>): string {
   return dir;
 }
 
-const info = (title: string) =>
-  JSON.stringify({ title, upload_date: '20261119', webpage_url: 'https://youtu.be/x' });
+// FFMPEG_PATH lets these run where ffmpeg isn't on the PATH.
+const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg';
+const hasFfmpeg = spawnSync(ffmpeg, ['-version']).status === 0;
+
+function encode(dir: string, name: string, seconds: number): void {
+  const { status, stderr } = spawnSync(
+    ffmpeg,
+    [
+      ...['-f', 'lavfi', '-i', `testsrc=size=320x240:rate=10:duration=${seconds}`],
+      ...['-f', 'lavfi', '-i', `sine=duration=${seconds}`],
+      ...['-c:v', 'mpeg2video', '-c:a', 'aac', '-f', 'mpegts', join(dir, name)],
+    ],
+    { encoding: 'utf8' },
+  );
+  if (status !== 0) throw new Error(stderr);
+}
+
+function durationSeconds(path: string): number {
+  const { stderr } = spawnSync(ffmpeg, ['-i', path], { encoding: 'utf8' });
+  const [, h, m, s] = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr)!;
+  return Number(h) * 3600 + Number(m) * 60 + Number(s);
+}
 
 describe('scanParts', () => {
-  it('groups merged files, unmerged formats, thumbnails and info by part', async () => {
+  it('lists non-empty parts in recording order', async () => {
     const dir = recordingDir({
-      'part1.mp4': 10,
-      'part1.info.json': info('One'),
-      'part1.jpg': 5,
-      'part2.f299.mp4': 20,
-      'part2.f140.m4a': 5,
-      'part2.f299.mp4.part-Frag3': 7,
+      'part10.ts': 5,
+      'part2.ts': 20,
+      'part1.ts': 10,
+      'part3.ts': 0,
+      'thumbnail.jpg': 5,
       'notes.txt': 'ignored',
     });
-    const parts = await scanParts(dir);
-    expect(
-      parts.map(({ part, size, formats }) => ({ part, size, formats: formats.length })),
-    ).toEqual([
-      { part: 1, size: 10, formats: 0 },
-      { part: 2, size: 25, formats: 2 },
-    ]);
-    expect(parts[0]!.thumbnail).toMatch(/part1\.jpg$/);
+    expect((await scanParts(dir)).map(({ part }) => part)).toEqual([1, 2, 10]);
   });
 });
 
 describe('finalizeRecording', () => {
-  it('uses the largest part, with its metadata and thumbnail', async () => {
-    const dir = recordingDir({
-      'part1.mp4': 10,
-      'part1.info.json': info('Short'),
-      'part2.mp4': 50,
-      'part2.info.json': info('Complete'),
-      'part2.jpg': 5,
-    });
-    // MP4 parts need no ffmpeg, so this runs without it installed.
-    const result = await finalizeRecording(dir, 'ffmpeg-not-needed', silentLogger);
-    expect(result.filePath).toBe(join(dir, 'part2.mp4'));
-    expect(result.thumbnailPath).toBe(join(dir, 'part2.jpg'));
-    expect(result.metadata).toEqual({
-      title: 'Complete',
-      uploadDate: '20261119',
-      webpageUrl: 'https://youtu.be/x',
-    });
-  });
-
   it('reuses a final file left by an interrupted earlier run', async () => {
-    const dir = recordingDir({
-      'recording.mp4': 30,
-      'part1.info.json': info('Done'),
-      'part1.jpg': 5,
-    });
+    const dir = recordingDir({ 'recording.mp4': 30, 'part1.ts': 10, 'thumbnail.jpg': 5 });
     const result = await finalizeRecording(dir, 'ffmpeg-not-needed', silentLogger);
-    expect(result.filePath).toBe(join(dir, 'recording.mp4'));
-    expect(result.metadata.title).toBe('Done');
-    expect(result.thumbnailPath).toBe(join(dir, 'part1.jpg'));
+    expect(result).toEqual({
+      filePath: join(dir, 'recording.mp4'),
+      thumbnailPath: join(dir, 'thumbnail.jpg'),
+    });
   });
 
   it('fails when nothing was recorded', async () => {
-    const dir = recordingDir({ 'part1.info.json': info('Empty'), 'part1.mkv': 0 });
-    await expect(finalizeRecording(dir, 'ffmpeg', silentLogger)).rejects.toThrow(
-      /No recorded video/,
-    );
+    const dir = recordingDir({ 'part1.ts': 0, 'thumbnail.jpg': 5 });
+    await expect(finalizeRecording(dir, ffmpeg, silentLogger)).rejects.toThrow(/No recorded video/);
+  });
+
+  it('keeps a single part as recorded when it cannot be remuxed', async () => {
+    const dir = recordingDir({ 'part1.ts': 10 });
+    const result = await finalizeRecording(dir, 'missing-ffmpeg', silentLogger);
+    expect(result).toEqual({ filePath: join(dir, 'part1.ts') });
+  });
+
+  it('fails without deleting anything when several parts cannot be joined', async () => {
+    const dir = recordingDir({ 'part1.ts': 10, 'part2.ts': 20 });
+    await expect(finalizeRecording(dir, 'missing-ffmpeg', silentLogger)).rejects.toThrow();
+    expect((await scanParts(dir)).map(({ part }) => part)).toEqual([1, 2]);
+  });
+
+  it.runIf(hasFfmpeg)('joins every readable part into one MP4', async () => {
+    const dir = recordingDir({ 'part2.ts': 'not a video' });
+    encode(dir, 'part1.ts', 2);
+    encode(dir, 'part3.ts', 3);
+    const result = await finalizeRecording(dir, ffmpeg, silentLogger);
+    expect(result.filePath).toBe(join(dir, 'recording.mp4'));
+    expect(durationSeconds(result.filePath)).toBeCloseTo(5, 0);
+    expect(existsSync(join(dir, 'part1.ts'))).toBe(false);
+    expect(existsSync(join(dir, 'part3.ts'))).toBe(false);
+    expect(existsSync(join(dir, 'part2.ts'))).toBe(true);
   });
 });
