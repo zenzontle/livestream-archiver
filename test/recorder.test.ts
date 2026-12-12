@@ -64,6 +64,49 @@ describe('Recorder', () => {
     expect(streamlink.recorded.map((call) => call.part)).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it('gives up on parts that ran long but recorded nothing', async () => {
+    const streamlink = new FakeStreamlink([], { status: 'is_live' }, false);
+    const { finished, stream, recorder } = setup(streamlink, 2, { healthyPartMs: 0 });
+    recorder.start(stream);
+    await waitFor(() => finished.length === 1);
+    expect(streamlink.recorded).toHaveLength(3);
+  });
+
+  it('does not count slow probes as recording time', async () => {
+    const streamlink = new FakeStreamlink(Array.from({ length: 30 }, () => new Error('blocked')));
+    const { finished, stream, recorder } = setup(streamlink, 2, {
+      healthyPartMs: 100,
+      probeRetryDelayMs: 50,
+    });
+    recorder.start(stream);
+    await waitFor(() => finished.length === 1);
+    expect(streamlink.recorded).toHaveLength(3);
+  });
+
+  it('waits for a broadcaster who dropped out without using up restarts', async () => {
+    const offline = { status: 'is_upcoming' as const };
+    const streamlink = new FakeStreamlink([
+      ...Array.from({ length: 10 }, () => offline),
+      { status: 'is_live' },
+      { status: 'was_live' },
+    ]);
+    const { finished, stream, recorder } = setup(streamlink, 1, { offlinePollMs: 1 });
+    recorder.start(stream);
+    await waitFor(() => finished.length === 1);
+    expect(streamlink.recorded.map((call) => call.part)).toEqual([1, 2]);
+  });
+
+  it('finishes when the broadcaster does not come back', async () => {
+    const streamlink = new FakeStreamlink([], { status: 'is_upcoming' });
+    const { finished, stream, recorder } = setup(streamlink, 5, {
+      offlinePollMs: 1,
+      offlineLimitMs: 20,
+    });
+    recorder.start(stream);
+    await waitFor(() => finished.length === 1);
+    expect(streamlink.recorded).toHaveLength(1);
+  });
+
   it('keeps recording when the thumbnail cannot be saved', async () => {
     const streamlink = new FakeStreamlink([{ status: 'was_live' }]);
     const paths: string[] = [];

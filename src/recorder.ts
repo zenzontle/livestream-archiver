@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { StreamRow, Store } from './db.js';
 import type { Logger } from './logger.js';
-import { thumbnailName } from './postprocess.js';
+import { scanParts, thumbnailName } from './postprocess.js';
 import { ProbeError, watchUrl, type Streamlink } from './streamlink.js';
 
 export interface RecorderOptions {
@@ -12,8 +12,11 @@ export interface RecorderOptions {
   /** How many times in a row streamlink may exit early on one stream before giving up. */
   maxRestarts?: number;
   restartDelayMs?: number;
-  /** A part that ran at least this long resets the restart count and is followed up at once. */
+  /** A part that recorded for at least this long resets the restart count. */
   healthyPartMs?: number;
+  /** How often to check on a stream whose broadcaster dropped out, and for how long. */
+  offlinePollMs?: number;
+  offlineLimitMs?: number;
   saveThumbnail?: (videoId: string, path: string) => Promise<void>;
   probeRetryDelayMs?: number;
 }
@@ -134,6 +137,8 @@ export class Recorder {
           signal.removeEventListener('abort', onAbort);
         });
 
+      // Measured before the probes below, which can take longer than the recording did.
+      const ranMs = Date.now() - partStarted;
       if (signal.aborted) return;
       log.info('streamlink exited', { part, code: result.code, signal: result.signal });
       if (hitLimit) {
@@ -143,7 +148,9 @@ export class Recorder {
       if (!(await this.stillLive(url, signal, log))) break;
       if (signal.aborted) return;
       // Long streams need restarts now and then, for example when YouTube's playlist URL expires.
-      const healthy = Date.now() - partStarted >= (this.options.healthyPartMs ?? 60_000);
+      const healthy =
+        ranMs >= (this.options.healthyPartMs ?? 60_000) &&
+        (await scanParts(stream.outputDir)).some((entry) => entry.part === part);
       if (healthy) restarts = 0;
       if (++restarts > maxRestarts) {
         log.error('streamlink keeps exiting while the stream is live; giving up on new parts', {
@@ -170,23 +177,42 @@ export class Recorder {
     this.onRecorded(videoId);
   }
 
-  /** True while the stream is live or about to start. Repeated probe failures count as live. */
+  /**
+   * True if recording should go on, false if the stream is over. While the broadcaster has dropped
+   * out, this waits for them to come back. Repeated probe failures count as live.
+   */
   private async stillLive(url: string, signal: AbortSignal, log: Logger): Promise<boolean> {
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    const offlineLimitMs = this.options.offlineLimitMs ?? 60 * 60_000;
+    let offlineSince: number | undefined;
+    let failures = 0;
+    for (;;) {
+      let delay: number;
       try {
         const info = await this.streamlink.probe(url, { signal });
-        return info.status === 'is_live' || info.status === 'is_upcoming';
+        if (info.status === 'is_live') return true;
+        if (info.status !== 'is_upcoming') return false;
+        failures = 0;
+        if (offlineSince === undefined) {
+          offlineSince = Date.now();
+          log.info('Stream is offline but has not ended; waiting for it to come back');
+        } else if (Date.now() - offlineSince >= offlineLimitMs) {
+          log.warn('Stream did not come back; treating it as ended');
+          return false;
+        }
+        delay = this.options.offlinePollMs ?? 30_000;
       } catch (error) {
         if (signal.aborted) return true;
         if (error instanceof ProbeError && error.kind === 'unavailable') return false;
-        log.warn('Could not check whether the stream is still live', { error, attempt });
-        try {
-          await sleep(this.options.probeRetryDelayMs ?? 15_000, undefined, { signal });
-        } catch {
-          return true;
-        }
+        failures++;
+        log.warn('Could not check whether the stream is still live', { error, attempt: failures });
+        delay = this.options.probeRetryDelayMs ?? 15_000;
       }
+      try {
+        await sleep(delay, undefined, { signal });
+      } catch {
+        return true;
+      }
+      if (failures >= 3) return true;
     }
-    return true;
   }
 }

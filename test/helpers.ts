@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { RunResult } from '../src/process.js';
 import type { LiveInfo, RecordOptions } from '../src/streamlink.js';
@@ -19,6 +21,7 @@ export class FakeStreamlink {
   constructor(
     public probeAnswers: (LiveInfo | Error)[] = [],
     private fallback: LiveInfo = { status: 'not_live' },
+    private writesOutput = true,
   ) {}
 
   async probe(url: string): Promise<LiveInfo> {
@@ -30,6 +33,9 @@ export class FakeStreamlink {
 
   async record(options: RecordOptions): Promise<RunResult> {
     this.recorded.push(options);
+    if (this.writesOutput) {
+      await writeFile(join(options.outputDir, `part${options.part}.ts`), 'video');
+    }
     return { code: 0, signal: null, stdout: '', stderr: '' };
   }
 }

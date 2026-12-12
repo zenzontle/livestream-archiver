@@ -1,7 +1,7 @@
 import { readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from './logger.js';
-import { run } from './process.js';
+import { run, type RunResult } from './process.js';
 
 export interface FinalRecording {
   filePath: string;
@@ -36,9 +36,11 @@ export async function scanParts(dir: string): Promise<PartFile[]> {
   return parts.sort((a, b) => a.part - b.part);
 }
 
-async function ffmpeg(ffmpegPath: string, args: string[], log: Logger): Promise<boolean> {
+type Ffmpeg = (args: string[]) => Promise<RunResult>;
+
+async function convert(ffmpeg: Ffmpeg, args: string[], log: Logger): Promise<boolean> {
   try {
-    const result = await run(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
+    const result = await ffmpeg(['-hide_banner', '-loglevel', 'error', '-y', ...args]);
     // When joining files, ffmpeg drops everything after an unreadable one but still exits with 0.
     const truncated = /Impossible to open|Error during demuxing/.test(result.stderr);
     if (result.code === 0 && !truncated) return true;
@@ -49,10 +51,14 @@ async function ffmpeg(ffmpegPath: string, args: string[], log: Logger): Promise<
   return false;
 }
 
-/** Whether ffmpeg finds video in a part. */
-function isReadable(ffmpegPath: string, path: string, log: Logger): Promise<boolean> {
-  const args = ['-i', path, '-map', '0:v', '-frames:v', '1', '-c', 'copy', '-f', 'null', '-'];
-  return ffmpeg(ffmpegPath, args, log);
+/** The codecs in a part, e.g. "Audio: aac, Video: h264", or undefined if it has no readable video. */
+async function readCodecs(ffmpeg: Ffmpeg, path: string): Promise<string | undefined> {
+  const copyOneFrame = ['-map', '0:v', '-frames:v', '1', '-c', 'copy', '-f', 'null', '-'];
+  const result = await ffmpeg(['-hide_banner', '-i', path, ...copyOneFrame]);
+  if (result.code !== 0) return undefined;
+  const [input = ''] = result.stderr.split('Output #0');
+  const codecs = input.match(/(?:Audio|Video): \w+/g) ?? [];
+  return codecs.length ? codecs.sort().join(', ') : undefined;
 }
 
 /**
@@ -65,7 +71,9 @@ export async function finalizeRecording(
   dir: string,
   ffmpegPath: string,
   log: Logger,
+  runner: typeof run = run,
 ): Promise<FinalRecording> {
+  const ffmpeg: Ffmpeg = (args) => runner(ffmpegPath, args);
   const describe = async (filePath: string) => {
     const result: FinalRecording = { filePath };
     const thumbnail = join(dir, thumbnailName);
@@ -83,11 +91,19 @@ export async function finalizeRecording(
   let parts = allParts;
   if (allParts.length > 1) {
     parts = [];
+    const layouts = new Set<string>();
     for (const entry of allParts) {
-      if (await isReadable(ffmpegPath, entry.path, log)) parts.push(entry);
-      else log.warn('Leaving an unreadable part out of the recording', { file: entry.path });
+      const codecs = await readCodecs(ffmpeg, entry.path);
+      if (codecs) {
+        parts.push(entry);
+        layouts.add(codecs);
+      } else log.warn('Leaving an unreadable part out of the recording', { file: entry.path });
     }
     if (!parts.length) throw new Error(`No readable video found in ${dir}`);
+    // ffmpeg would join these without an error, into a file that only plays up to the change.
+    if (layouts.size > 1) {
+      throw new Error(`The recording parts in ${dir} differ: ${[...layouts].join(' / ')}`);
+    }
     log.info('Joining recording parts', { parts: parts.map(({ part }) => part) });
   }
 
@@ -102,7 +118,7 @@ export async function finalizeRecording(
 
   const temp = join(dir, 'recording.tmp.mp4');
   const output = ['-map', '0:v', '-map', '0:a?', '-c', 'copy', '-movflags', '+faststart', temp];
-  const remuxed = await ffmpeg(ffmpegPath, [...input, ...output], log);
+  const remuxed = await convert(ffmpeg, [...input, ...output], log);
   await rm(listFile, { force: true });
   if (remuxed) {
     await rename(temp, finalMp4);

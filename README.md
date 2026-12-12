@@ -5,7 +5,7 @@ Watches YouTube channels, records each livestream with [streamlink](https://gith
 ## How it works
 
 1. **Detect.** Every `pollIntervalSeconds` (jittered), each channel's `/live` page is probed with `streamlink`. Scheduled streams are checked again close to their start time. Failed checks back off exponentially, up to 30 minutes. Detection doesn't use the YouTube Data API, so it costs no quota.
-2. **Record.** A live stream is recorded with `streamlink --hls-live-restart` into `data/recordings/<channel>/<date>_<videoId>/`. If streamlink exits while the stream is still live, it is restarted as a new part. It gives up after 20 restarts in a row that each recorded less than a minute.
+2. **Record.** A live stream is recorded with `streamlink --hls-live-restart` into `data/recordings/<channel>/<date>_<videoId>/`. If streamlink exits while the stream is still live, it is restarted as a new part. It gives up after 20 restarts in a row that each recorded less than a minute. If the broadcaster drops out without ending the stream, it waits up to an hour for them to come back.
 3. **Finish.** When the stream ends, the parts are joined in order and remuxed to MP4 without re-encoding.
 4. **Upload.** Recordings go up with YouTube's resumable upload protocol, in 32 MiB chunks.
    - The upload session is saved, so a restart continues where it stopped.
